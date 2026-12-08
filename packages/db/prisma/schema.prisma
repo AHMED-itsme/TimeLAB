@@ -1,0 +1,465 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id                  String           @id @default(cuid())
+  email               String           @unique
+  passwordHash        String
+  fullName            String
+  locale              String           @default("en") // "en" | "fr" | "ar"
+  theme               String           @default("light") // "light" | "dark"
+  status              String           @default("ACTIVE") // "ACTIVE" | "DISABLED"
+  mustChangePassword  Boolean          @default(false)
+  failedLoginAttempts Int              @default(0)
+  lockedUntil         DateTime?
+  lastLoginAt         DateTime?
+  studentClassId      String?
+  studentGroupIds     String[]         @default([])
+  createdAt           DateTime         @default(now())
+  updatedAt           DateTime         @updatedAt
+
+  studentClass        AcademicClass?   @relation("ClassStudents", fields: [studentClassId], references: [id])
+  roles               RoleAssignment[]
+  professorProfile    ProfessorProfile?
+  coordinatedFilieres Filiere[]        @relation("FiliereCoordinator")
+  authoredRequests    ChangeRequest[]  @relation("RequestAuthor")
+  approvals           Approval[]
+  createdVersions     TimetableVersion[]
+  studentAttendances  Attendance[]     @relation("StudentAttendance")
+  loggedAttendances   Attendance[]     @relation("LoggedByAttendance")
+  notifications       Notification[]
+  auditLogs           AuditLog[]       @relation("AuditActor")
+
+  @@map("users")
+}
+
+model RoleAssignment {
+  id        String   @id @default(cuid())
+  userId    String
+  role      String   // "DIRECTION" | "ADMIN_ACTING" | "ADMIN_VIEWER" | "COORDINATOR" | "PROFESSOR" | "STUDENT" | "SCOLARITE"
+  scopeType String   @default("SCHOOL") // "SCHOOL" | "FILIERE" | "CLASS"
+  scopeId   String?
+  createdAt DateTime @default(now())
+
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("role_assignments")
+}
+
+model ProfessorType {
+  id                          String             @id @default(cuid())
+  code                        String             @unique // "PERMANENT" | "VACATAIRE"
+  nameFr                      String
+  nameEn                      String
+  maxHoursDay                 Float              @default(4.0)
+  maxHoursWeek                Float?
+  maxHoursSemester            Float?
+  rattrapageCountsTowardLimit Boolean            @default(true)
+  createdAt                   DateTime           @default(now())
+  updatedAt                   DateTime           @updatedAt
+
+  professors                  ProfessorProfile[]
+
+  @@map("professor_types")
+}
+
+model ProfessorProfile {
+  id                 String               @id @default(cuid())
+  userId             String               @unique
+  professorTypeId    String
+  customMaxHoursWeek Float?               // Optional per-professor weekly cap overriding ProfessorType.maxHoursWeek
+  department         String               @default("Informatique & Données")
+  teachingLanguages  String[]             @default(["FR"])
+  createdAt          DateTime             @default(now())
+  updatedAt          DateTime             @updatedAt
+
+  user              User                 @relation(fields: [userId], references: [id], onDelete: Cascade)
+  professorType     ProfessorType        @relation(fields: [professorTypeId], references: [id])
+  availabilities    Availability[]
+  assignments       TeachingAssignment[]
+  sessions          SessionTemplate[]
+
+  @@map("professor_profiles")
+}
+
+model Availability {
+  id          String           @id @default(cuid())
+  professorId String
+  weekday     Int              // 1 (Mon) .. 6 (Sat)
+  startTime   String           // "08:30"
+  endTime     String           // "10:15"
+  state       String           // "PREFERRED" | "AVAILABLE" | "UNAVAILABLE"
+  createdAt   DateTime         @default(now())
+  updatedAt   DateTime         @updatedAt
+
+  professor   ProfessorProfile @relation(fields: [professorId], references: [id], onDelete: Cascade)
+
+  @@unique([professorId, weekday, startTime])
+  @@map("availabilities")
+}
+
+model Filiere {
+  id               String          @id @default(cuid())
+  code             String          @unique // "SDBDIA" | "DEIS" | "SITCN" | "IL" | "MGSI" | "AP"
+  nameFr           String
+  nameEn           String
+  teachingLanguage String          @default("FR") // "FR" | "EN"
+  coordinatorId    String?
+  createdAt        DateTime        @default(now())
+  updatedAt        DateTime        @updatedAt
+
+  coordinator      User?           @relation("FiliereCoordinator", fields: [coordinatorId], references: [id])
+  classes          AcademicClass[]
+  modules          Module[]
+
+  @@map("filieres")
+}
+
+model AcademicClass {
+  id                String             @id @default(cuid())
+  filiereId         String
+  level             String             // "AP1" | "AP2" | "CI1" | "CI2" | "CI3"
+  code              String             @unique // e.g. "SDBDIA-CI1"
+  label             String             // e.g. "SDBDIA · CI1"
+  academicYear      String             @default("2026-2027")
+  size              Int                @default(42)
+  createdAt         DateTime           @default(now())
+  updatedAt         DateTime           @updatedAt
+
+  filiere           Filiere            @relation(fields: [filiereId], references: [id], onDelete: Cascade)
+  groups            Group[]
+  modules           Module[]
+  timetableVersions TimetableVersion[]
+  changeRequests    ChangeRequest[]
+  students          User[]             @relation("ClassStudents")
+
+  @@map("classes")
+}
+
+model Group {
+  id          String               @id @default(cuid())
+  classId     String
+  kind        String               // "CM" | "TD" | "TP"
+  label       String               // "CM" | "G1" | "G2"
+  size        Int                  @default(21)
+  createdAt   DateTime             @default(now())
+  updatedAt   DateTime             @updatedAt
+
+  academicClass AcademicClass      @relation(fields: [classId], references: [id], onDelete: Cascade)
+  assignments   TeachingAssignment[]
+  sessions      SessionTemplate[]
+
+  @@unique([classId, kind, label])
+  @@map("groups")
+}
+
+model Module {
+  id           String        @id @default(cuid())
+  filiereId    String
+  classId      String
+  semesterCode String        // "S1" .. "S6"
+  code         String        @unique
+  titleFr      String
+  titleEn      String
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+
+  filiere      Filiere       @relation(fields: [filiereId], references: [id], onDelete: Cascade)
+  academicClass AcademicClass @relation(fields: [classId], references: [id], onDelete: Cascade)
+  elements     Element[]
+
+  @@map("modules")
+}
+
+model Element {
+  id          String               @id @default(cuid())
+  moduleId    String
+  code        String               @unique
+  titleFr     String
+  titleEn     String
+  hoursCm     Float                @default(0)
+  hoursTd     Float                @default(0)
+  hoursTp     Float                @default(0)
+  createdAt   DateTime             @default(now())
+  updatedAt   DateTime             @updatedAt
+
+  module      Module               @relation(fields: [moduleId], references: [id], onDelete: Cascade)
+  assignments TeachingAssignment[]
+  sessions    SessionTemplate[]
+
+  @@map("elements")
+}
+
+model TeachingAssignment {
+  id           String           @id @default(cuid())
+  elementId    String
+  professorId  String
+  groupId      String
+  sessionType  String           // "CM" | "TD" | "TP"
+  plannedHours Float
+  createdAt    DateTime         @default(now())
+  updatedAt    DateTime         @updatedAt
+
+  element      Element          @relation(fields: [elementId], references: [id], onDelete: Cascade)
+  professor    ProfessorProfile @relation(fields: [professorId], references: [id], onDelete: Cascade)
+  group        Group            @relation(fields: [groupId], references: [id], onDelete: Cascade)
+
+  @@unique([elementId, groupId, sessionType])
+  @@map("teaching_assignments")
+}
+
+model Room {
+  id                String            @id @default(cuid())
+  code              String            @unique // "Amphi A", "S12", "Labo 2"
+  name              String
+  type              String            // "AMPHI" | "SALLE" | "LABO"
+  capacity          Int               @default(40)
+  equipment         String[]          @default([])
+  bookableForEvents Boolean           @default(true)
+  createdAt         DateTime          @default(now())
+  updatedAt         DateTime          @updatedAt
+
+  sessions          SessionTemplate[]
+
+  @@map("rooms")
+}
+
+model Semester {
+  id                String             @id @default(cuid())
+  academicYear      String             @default("2026-2027")
+  code              String             // "S1" | "S2"
+  nameFr            String
+  nameEn            String
+  startDate         DateTime
+  endDate           DateTime
+  teachingWeeks     Int                @default(14)
+  isActive          Boolean            @default(false)
+  createdAt         DateTime           @default(now())
+  updatedAt         DateTime           @updatedAt
+
+  timetableVersions TimetableVersion[]
+  changeRequests    ChangeRequest[]
+
+  @@unique([academicYear, code])
+  @@map("semesters")
+}
+
+model ScheduleMode {
+  id        String     @id @default(cuid())
+  name      String     @unique // "Normal", "Ramadan"
+  scopeType String     @default("SCHOOL")
+  scopeId   String?
+  days      Int[]      @default([1, 2, 3, 4, 5, 6]) // 1=Mon .. 6=Sat
+  isActive  Boolean    @default(false)
+  createdAt DateTime   @default(now())
+  updatedAt DateTime   @updatedAt
+
+  slots     TimeSlot[]
+
+  @@map("schedule_modes")
+}
+
+model TimeSlot {
+  id              String       @id @default(cuid())
+  modeId          String
+  weekday         Int          // 1 (Mon) .. 6 (Sat)
+  startTime       String       // "08:30"
+  endTime         String       // "10:15"
+  durationMinutes Int          @default(105) // 1h45 = 105 mins
+  slotOrder       Int          @default(1)
+
+  mode            ScheduleMode @relation(fields: [modeId], references: [id], onDelete: Cascade)
+
+  @@unique([modeId, weekday, startTime])
+  @@map("time_slots")
+}
+
+model TimetableVersion {
+  id              String            @id @default(cuid())
+  classId         String
+  semesterId      String
+  versionNumber   Int               @default(1)
+  status          String            @default("DRAFT") // "DRAFT" | "PENDING" | "PUBLISHED" | "ARCHIVED"
+  basedOnId       String?
+  createdById     String
+  publishedAt     DateTime?
+  createdAt       DateTime          @default(now())
+  updatedAt       DateTime          @updatedAt
+
+  academicClass   AcademicClass     @relation(fields: [classId], references: [id], onDelete: Cascade)
+  semester        Semester          @relation(fields: [semesterId], references: [id], onDelete: Cascade)
+  createdBy       User              @relation(fields: [createdById], references: [id])
+  sessions        SessionTemplate[]
+  draftForRequest ChangeRequest[]   @relation("DraftVersion")
+
+  @@unique([classId, semesterId, versionNumber])
+  @@map("timetable_versions")
+}
+
+model SessionTemplate {
+  id              String           @id @default(cuid())
+  versionId       String
+  elementId       String
+  professorId     String
+  groupId         String
+  roomId          String?
+  sessionType     String           // "CM" | "TD" | "TP" | "RAT"
+  weekday         Int              // 1 (Mon) .. 6 (Sat)
+  startTime       String           // "08:30"
+  endTime         String           // "10:15"
+  durationMinutes Int              @default(105)
+  isRemote        Boolean          @default(false)
+  weekPattern     String           @default("ALL")
+  notes           String?
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+
+  version         TimetableVersion @relation(fields: [versionId], references: [id], onDelete: Cascade)
+  element         Element          @relation(fields: [elementId], references: [id])
+  professor       ProfessorProfile @relation(fields: [professorId], references: [id])
+  group           Group            @relation(fields: [groupId], references: [id])
+  room            Room?            @relation(fields: [roomId], references: [id])
+  attendances     Attendance[]
+
+  @@index([versionId])
+  @@map("session_templates")
+}
+
+model ApprovalPolicy {
+  id            String          @id @default(cuid())
+  changeType    String          @unique // "TIMETABLE_PUBLISH" | "TIMETABLE_CHANGE" | "SETTINGS_CHANGE" | "SCHEDULE_MODE"
+  scopeType     String          @default("SCHOOL")
+  rule          String          @default("ALL") // "ALL" | "MAJORITY" | "N"
+  requiredCount Int             @default(1)
+  approverRole  String          @default("ADMIN_ACTING")
+  updatedAt     DateTime        @updatedAt
+
+  requests      ChangeRequest[]
+
+  @@map("approval_policies")
+}
+
+model ChangeRequest {
+  id             String            @id @default(cuid())
+  referenceCode  String            @unique // e.g. "CR-2026-0142"
+  type           String            // "TIMETABLE_PUBLISH" | "TIMETABLE_CHANGE" | "SETTINGS_CHANGE"
+  title          String
+  summary        String
+  authorId       String
+  classId        String?
+  semesterId     String?
+  draftVersionId String?
+  baseVersionId  String?
+  payload        Json
+  checkResult    Json
+  policyId       String
+  status         String            @default("DRAFT") // "DRAFT" | "SUBMITTED" | "PENDING_APPROVAL" | "APPROVED" | "APPLIED" | "REJECTED" | "CHANGES_REQUESTED" | "WITHDRAWN" | "EXPIRED"
+  viaAi          Boolean           @default(false)
+  expiresAt      DateTime?
+  submittedAt    DateTime?
+  appliedAt      DateTime?
+  createdAt      DateTime          @default(now())
+  updatedAt      DateTime          @updatedAt
+
+  author         User              @relation("RequestAuthor", fields: [authorId], references: [id])
+  academicClass  AcademicClass?    @relation(fields: [classId], references: [id])
+  semester       Semester?         @relation(fields: [semesterId], references: [id])
+  draftVersion   TimetableVersion? @relation("DraftVersion", fields: [draftVersionId], references: [id])
+  policy         ApprovalPolicy    @relation(fields: [policyId], references: [id])
+  approvals      Approval[]
+
+  @@index([status])
+  @@map("change_requests")
+}
+
+model Approval {
+  id         String        @id @default(cuid())
+  requestId  String
+  approverId String
+  decision   String        // "APPROVED" | "REJECTED" | "CHANGES_REQUESTED"
+  comment    String?
+  decidedAt  DateTime      @default(now())
+
+  request    ChangeRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  approver   User          @relation(fields: [approverId], references: [id])
+
+  @@unique([requestId, approverId])
+  @@map("approvals")
+}
+
+model AuditLog {
+  id          String   @id @default(cuid())
+  actorId     String?
+  onBehalfOf  String?
+  action      String
+  entityType  String
+  entityId    String
+  beforeState Json?
+  afterState  Json?
+  createdAt   DateTime @default(now())
+
+  actor       User?    @relation("AuditActor", fields: [actorId], references: [id])
+
+  @@index([createdAt])
+  @@index([entityType, entityId])
+  @@map("audit_logs")
+}
+
+model Attendance {
+  id                String          @id @default(cuid())
+  sessionTemplateId String
+  sessionDate       DateTime
+  studentId         String
+  status            String          // "PRESENT" | "ABSENT" | "LATE"
+  minutesLate       Int             @default(0)
+  isJustified       Boolean         @default(false)
+  loggedById        String
+  loggedAt          DateTime        @default(now())
+  editableUntil     DateTime
+
+  session           SessionTemplate @relation(fields: [sessionTemplateId], references: [id], onDelete: Cascade)
+  student           User            @relation("StudentAttendance", fields: [studentId], references: [id])
+  loggedBy          User            @relation("LoggedByAttendance", fields: [loggedById], references: [id])
+
+  @@unique([sessionTemplateId, sessionDate, studentId])
+  @@map("attendances")
+}
+
+model Notification {
+  id        String    @id @default(cuid())
+  userId    String
+  type      String
+  titleFr   String
+  titleEn   String
+  bodyFr    String
+  bodyEn    String
+  linkUrl   String?
+  readAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, readAt])
+  @@map("notifications")
+}
+
+model Setting {
+  id              String   @id @default(cuid())
+  key             String   @unique
+  value           Json
+  category        String   // "TEACHING_LIMITS" | "REMOTE" | "ATTENDANCE" | "TIMETABLE"
+  labelFr         String
+  labelEn         String
+  pendingQuestion String?
+  updatedById     String?
+  updatedAt       DateTime @updatedAt
+
+  @@map("settings")
+}
