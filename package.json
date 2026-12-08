@@ -1,0 +1,29 @@
+{
+  "name": "timelab",
+  "version": "1.0.0",
+  "private": true,
+  "description": "TimeLAB — ENSIASD Academic Timetabling, Approval Workflow & Attendance Platform",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "dev": "npm run dev --workspace=@timelab/web",
+    "build": "npm run build --workspace=@timelab/web",
+    "start": "npm run start --workspace=@timelab/web",
+    "test": "vitest run",
+    "test:coverage": "vitest run --coverage",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "db:generate": "npm run db:generate --workspace=@timelab/db",
+    "db:push": "npm run db:push --workspace=@timelab/db",
+    "db:migrate": "npm run db:migrate --workspace=@timelab/db",
+    "db:seed": "npm run db:seed --workspace=@timelab/db"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.2",
+    "@vitest/coverage-v8": "^2.1.8",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2",
+    "vitest": "^2.1.8"
+  }
+}

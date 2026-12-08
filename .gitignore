@@ -1,0 +1,10 @@
+node_modules/
+.next/
+dist/
+coverage/
+.env
+.env.local
+.pgdata/
+.postgres-bin/
+*.tsbuildinfo
+.DS_Store
