@@ -1,0 +1,51 @@
+name: TimeLAB CI & Tag Release
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: timelab
+          POSTGRES_PASSWORD: timelab_test_password
+          POSTGRES_DB: timelab_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U timelab -d timelab_test"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm install
+      - name: Push Prisma schema to test Postgres
+        env:
+          DATABASE_URL: postgresql://timelab:timelab_test_password@localhost:5432/timelab_test?schema=public
+        run: |
+          npm run db:generate
+          npm run db:push
+      - name: Typecheck all workspaces
+        run: npm run typecheck
+      - name: Unit & Integration Tests (Rules >= 90% coverage)
+        env:
+          DATABASE_URL: postgresql://timelab:timelab_test_password@localhost:5432/timelab_test?schema=public
+        run: npm run test:coverage
+      - name: Build Next.js Production Bundle
+        env:
+          DATABASE_URL: postgresql://timelab:timelab_test_password@localhost:5432/timelab_test?schema=public
+          AUTH_SECRET: ci-build-secret-key-at-least-32-chars
+        run: npm run build
